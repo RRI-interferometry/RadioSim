@@ -107,11 +107,11 @@ from radiosim.core.solver_partition import (
 )
 from radiosim.core.source_bucketing import (
     PRODUCTION_SOURCE_BUCKET_POLICY,
-    _concrete_source_bucket_policy,
     _pad_host_repeated,
     _pad_host_zeros,
     _pad_reference_frequencies,
     _resolve_source_bucket,
+    concrete_source_bucket_policy,
 )
 from radiosim.jobs.hooks import checkpoint_share
 
@@ -636,9 +636,7 @@ def _calculate_visibility(
     receptors = _require_receptors(receptors)
     jones_terms = _require_jones_terms(jones_terms)
     solver_execution = require_solver_execution(solver_execution)
-    source_bucket_policy = _concrete_source_bucket_policy(
-        _source_bucket_policy, backend
-    )
+    source_bucket_policy = concrete_source_bucket_policy(_source_bucket_policy, backend)
     phase_center = _require_tracked_phase_center(phase_center)
     # Every sample centre must lie inside the pinned Earth-orientation table
     # before any solver computation; the whole body runs under that table.

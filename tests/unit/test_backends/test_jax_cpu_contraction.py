@@ -206,7 +206,7 @@ def test_production_selects_each_backends_own_source_bucket_rule() -> None:
     """The solvers' production selector resolves per backend, never by default."""
     from radiosim.core.source_bucketing import (
         PRODUCTION_SOURCE_BUCKET_POLICY,
-        _concrete_source_bucket_policy,
+        concrete_source_bucket_policy,
         production_source_bucket_policy,
     )
 
@@ -225,12 +225,12 @@ def test_production_selects_each_backends_own_source_bucket_rule() -> None:
     for name, backend in backends.items():
         assert production_source_bucket_policy(backend) == expected[name]
         assert (
-            _concrete_source_bucket_policy(PRODUCTION_SOURCE_BUCKET_POLICY, backend)
+            concrete_source_bucket_policy(PRODUCTION_SOURCE_BUCKET_POLICY, backend)
             == expected[name]
         )
         # An explicit evidence policy is never replaced by the backend's.
         assert (
-            _concrete_source_bucket_policy("identity_reference_v1", backend)
+            concrete_source_bucket_policy("identity_reference_v1", backend)
             == "identity_reference_v1"
         )
 

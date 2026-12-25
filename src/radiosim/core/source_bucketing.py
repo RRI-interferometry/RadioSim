@@ -107,14 +107,14 @@ def kernel_source_count(logical_count: int, *, policy: str) -> int:
     return kernel_count
 
 
-def _concrete_source_bucket_policy(
+def concrete_source_bucket_policy(
     policy: str, backend: ArrayBackend
 ) -> _ConcreteSourceBucketPolicy:
     """Resolve the production selector on ``backend``; pass others through."""
     resolved = _require_source_bucket_policy(policy)
     if resolved == PRODUCTION_SOURCE_BUCKET_POLICY:
         return production_source_bucket_policy(backend)
-    return cast(_ConcreteSourceBucketPolicy, resolved)
+    return resolved
 
 
 def _resolve_source_bucket(
@@ -125,7 +125,7 @@ def _resolve_source_bucket(
 ) -> _SourceBucketPlan:
     """Resolve the private P-b source bucket for one nonempty logical batch.
 
-    ``policy`` is concrete (see :func:`_concrete_source_bucket_policy`). A
+    ``policy`` is concrete (see :func:`concrete_source_bucket_policy`). A
     backend that does not compile is never padded.
     """
     if type(logical_count) is not int or logical_count <= 0:

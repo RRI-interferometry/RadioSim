@@ -116,10 +116,10 @@ from radiosim.core.solver_partition import (
 )
 from radiosim.core.source_bucketing import (
     PRODUCTION_SOURCE_BUCKET_POLICY,
-    _concrete_source_bucket_policy,
     _pad_host_repeated,
     _pad_host_zeros,
     _resolve_source_bucket,
+    concrete_source_bucket_policy,
 )
 
 # The chain builder, the run-constant receptor terms, and the sidereal-time host
@@ -501,9 +501,7 @@ def _calculate_visibility_healpix(
     receptors = _require_receptors(receptors)
     jones_terms = _require_jones_terms(jones_terms)
     solver_execution = require_solver_execution(solver_execution)
-    source_bucket_policy = _concrete_source_bucket_policy(
-        _source_bucket_policy, backend
-    )
+    source_bucket_policy = concrete_source_bucket_policy(_source_bucket_policy, backend)
     phase_center = _require_tracked_phase_center(phase_center)
     pixel_measure = _require_pixel_measure(pixel_measure)
     if sky_model.healpix is None:
