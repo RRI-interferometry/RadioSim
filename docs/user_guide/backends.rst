@@ -26,7 +26,7 @@ Available backends
      - JAX/XLA
      - named in
        ``execution.jax.device``
-     - one kernel
+     - the direct-sum contraction and the m-mode dense stages
      - Requires ``execution.jax.device``; ``cpu``, ``gpu`` and ``tpu`` never
        fall back, ``runtime_default`` follows the JAX runtime.
    * - ``dask``
@@ -339,12 +339,22 @@ truncation gate compares it with. The per-``m`` products are taken one signed
 :func:`radiosim.core.mmode.solver.schedule_mmode_blocks` allows. Result
 provenance names that backend as ``actual_backend`` with its ``device_kind``;
 ``actual_precision`` is float64, which the dense stages always use, and
-``compilation_used`` is ``False``, because nothing of the m-mode solver is
-compiled.
+``compilation_used`` says whether a compiled dense leaf ran.
 
-Measured on an Apple M1 Max, one cube of the dense stages alone (polarized
-tables, ``mmax = lmax - 1``, ``2 * lmax + 17`` samples, best of the repeats after the
-first call; random inputs, machine not idle):
+On a backend that compiles (JAX), each of the two stages is one compiled leaf
+shared by every solve in the process: the whole channel-and-baseline block of
+one signed ``m`` is a single call, and the packed axis is zero-padded to the
+largest width of the run's table so that every ``m`` uses one executable (a
+solve traces each leaf once per block shape). The zero tail adds exact zeros;
+XLA orders each sum its own way, so JAX is held to the parity predicate below,
+not to bits. NumPy and Dask keep the per-channel route at each ``m``'s own width,
+the reference arithmetic, unchanged.
+
+Measured on compute04 (AMD Ryzen 9 5900X, x86-64 Linux, a Slurm allocation of
+four cores with every numerical library at one thread), one cube of the dense
+stages alone (polarized tables, ``mmax = lmax - 1``, ``2 * lmax + 17`` samples;
+"steady" is the best of the repeats after the first call; random inputs, other
+jobs running on the node):
 
 .. list-table::
    :header-rows: 1
@@ -352,35 +362,37 @@ first call; random inputs, machine not idle):
 
    * - ``lmax``, baselines, channels
      - NumPy (s)
-     - JAX-CPU (s)
+     - JAX-CPU, steady (s)
      - JAX-CPU, first call (s)
      - Dask, ``whole_array`` (s)
    * - 16, 3, 1
-     - 0.010
-     - 0.035
-     - 3.0
-     - 0.28
+     - 0.012
+     - 0.019
+     - 0.31
+     - 0.39
    * - 32, 45, 4
-     - 0.058
-     - 0.27
-     - 3.7
-     - 2.2
+     - 0.070
+     - 0.084
+     - 0.23
+     - 4.0
    * - 64, 45, 4
-     - 0.20
-     - 0.64
-     - 7.2
-     - 4.4
+     - 0.21
+     - 0.36
+     - 0.38
+     - 6.4
    * - 64, 190, 8
-     - 1.2
-     - 2.0
-     - 11
+     - 0.92
+     - 2.4
+     - 3.2
      - not run
 
 NumPy was the fastest in every case, and the dense stages are a small part of a
-run, which takes seven or more such cubes and minutes of frame certificate. The largest
-difference from NumPy was 1.4e-15 of the largest visibility for JAX and zero for
-Dask. The same script on an x86-64 Linux machine gave the same order, and there
-JAX on an RTX 3090 was slower still: 4.7 s for the largest case against 0.84 s for
+run, which takes seven or more such cubes and minutes of frame certificate.
+Dask was bit-identical to NumPy in every case. JAX differed from NumPy by at most
+1.6e-15 of the largest visibility (4.6e-16 at ``lmax`` 16, 6.8e-16 at 32,
+1.6e-15 at 64), within the ``rtol=1e-12`` parity predicate and not
+bit-identical. In an earlier run of the same script on the same machine, made
+before the dense stages were compiled, JAX on an RTX 3090 was slower still: 4.7 s for the largest case against 0.84 s for
 NumPy. That times these two functions alone, not a run, so ``supports_gpu`` stays
 ``False``.
 
@@ -462,13 +474,14 @@ The compilation boundary
 so NumPy and Dask inherit "no compilation" without importing anything. The JAX
 backend overrides them with ``True`` and ``jax.jit``.
 
-Exactly **one** kernel is compiled --
+The direct-sum solvers compile exactly **one** kernel --
 :func:`radiosim.core.contraction.baseline_contraction`, the contraction,
 batched over baselines, frequency channels and time steps, that turns the
 antenna Jones matrices, the coherency matrices, the geometric phase, and the
 Gaussian envelope into ``(B, F, 2, 2)`` visibilities, ``F`` counting the
-channels of every time step in the call. It is the only place in
-RadioSim that calls ``backend.compile``. The sum runs over sources only, so a
+channels of every time step in the call. The m-mode solver compiles its two
+dense stages (above). ``core/contraction.py`` and ``core/mmode/solver.py`` are
+the only places in RadioSim that call ``backend.compile``. The sum runs over sources only, so a
 channel or time step computed in a batch is the same arithmetic as it is alone,
 and the batching moves no NumPy or Dask ``whole_array`` bit. The
 uncompiled function stays the reference implementation and is what NumPy and
@@ -476,12 +489,14 @@ Dask always execute.
 
 On a CPU device the JAX backend reports
 :attr:`~radiosim.backends.base.ArrayBackend.elementwise_2x2_contraction`, and
-the kernel it compiles writes the ``2x2`` products out entry by entry, in the
-same association, instead of calling ``matmul``: XLA's CPU runtime runs a
+the contraction kernel it compiles writes the ``2x2`` products out entry by
+entry, in the same association, instead of calling ``matmul``: XLA's CPU runtime runs a
 batched ``2x2`` ``dot_general`` as one tiny matrix product per batch element,
 nine times slower (see `JAX on a CPU`_). NumPy, Dask and a GPU keep ``matmul``,
 and a GPU backend gets a kernel of its own, because ``compile_scope`` names the
-formulation.
+formulation. The m-mode dense stages, the other compile site, have no ``2x2``
+product and are compiled as written on every device; they key their leaves on
+the same ``compile_scope``.
 
 **The order of the sum over sources.** NumPy and Dask add the sources in pairs,
 in an order their indices fix

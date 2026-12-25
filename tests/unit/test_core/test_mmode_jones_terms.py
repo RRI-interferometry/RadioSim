@@ -378,6 +378,35 @@ def _kernel_context(request: Any) -> Any:
     return solver._kernel_context(request, frame, grid)  # pyright: ignore[reportPrivateUsage]
 
 
+def test_q_reads_the_listed_delays_at_the_chains_instant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The certificate's operational cubes evaluate the chain's ``T`` at each
+    exposure's centre; ``Q``'s copy of the same delay must be read there too.
+    At ``90423956`` it was read at the run's first sample (``context.time_mjd``),
+    so the envelope described a delay the chain did not apply (Niell's mapping
+    moves with the day of year)."""
+    from radiosim.core.jones import baseline_errors
+
+    request = _request(tmp_path, jones={**TROPOSPHERE_NIELL, "Q": _smearing("T")})
+    context = _kernel_context(request)
+    later = float(context.time_mjd) + 180.0
+    seen: list[float] = []
+    original = baseline_errors.evaluate_baseline_factors
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(float(kwargs["time_mjd"]))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(baseline_errors, "evaluate_baseline_factors", spy)
+    enu = _directions(np.array([0.5, 0.7, 0.9]))
+    solver.section6_kernel(context, enu, stokes_fields=("I",), term_time_mjd=later)
+    assert seen and all(value == later for value in seen)
+    seen.clear()
+    solver.section6_kernel(context, enu, stokes_fields=("I",))
+    assert seen and all(value == float(context.time_mjd) for value in seen)
+
+
 @pytest.mark.parametrize("output_basis", [None, "circular"], ids=["linear", "circular"])
 def test_the_certified_ceiling_carries_the_share_sum_of_a_reflection(
     tmp_path: Path, output_basis: str | None

@@ -272,7 +272,9 @@ class BackendResultProvenance:
     #: Device the run actually executed on: ``"cpu"``, ``"gpu"``, or ``"tpu"``.
     #: An execution fact, not a capability claim
     device_kind: str = "cpu"
-    #: Whether the one compiled solver kernel was compiled for this run
+    #: Whether a compiled solver leaf ran for this run: the direct-sum
+    #: contraction (``core/contraction.py``) or an m-mode dense leaf
+    #: (``core/mmode/solver.py``)
     compilation_used: bool = False
 
     def __init_subclass__(cls, **kwargs: object) -> None:
@@ -617,11 +619,16 @@ class LoadedMModeSolverSnapshot:
     @property
     def direct_gate(self) -> Any:
         """Return the stored every-run gate record."""
-        from radiosim.core.mmode.solver import DirectGateRecord
+        from radiosim.core.mmode.solver import (
+            DirectGateRecord,
+            SupersededGateRecordError,
+        )
 
         stored = cast(Mapping[str, Any], _json_shaped(self.stored["direct_gate"]))
         try:
             return DirectGateRecord.from_stored_mapping(stored)
+        except SupersededGateRecordError as exc:
+            raise InvalidResultError(str(exc)) from exc
         except (TypeError, ValueError) as exc:
             raise InvalidResultError("the stored m-mode gate is invalid") from exc
 
@@ -920,6 +927,18 @@ def _require_characterization_digest(
 #: on osx-arm64 and linux-64, Python 3.11 and 3.12.  The osx-arm64 Python 3.11
 #: cells were ``16a23d8c...``, ``f8e1f424...``, ``0acb07bc...`` and
 #: ``baceb85c...`` before (same order as above).
+#: Queue row M1 (2026-12-24: gate ``v6``, compiled dense leaves, ``Q`` read at
+#: the chain's instant in the certificate) changed ``solver.py`` and moved every
+#: cell through those bytes alone; no item of the row changes a published cube
+#: (16 fixtures bit-identical before and after).  The osx-arm64 Python 3.11 cells
+#: were ``77378e20...``, ``519ecfad...``, ``dc544122...`` and ``06afcfa9...``
+#: before (same order as above); osx-arm64 was measured on an M1 Pro, linux-64
+#: on ``compute04``.  Its repair 1 (2026-12-25: the stored-predicate check, the
+#: all-zero reference in the refusal text and the troposphere advice) changed
+#: ``solver.py`` again and moved every cell through those bytes alone; the
+#: osx-arm64 Python 3.11 cells were ``4640bedb...``, ``df35343d...``,
+#: ``4343bd14...`` and ``3023f8b4...`` before.  The osx-64 cells still hold
+#: their earlier values and fail until they are harvested again.
 #:
 #: The osx-64 cells were harvested (queue row 10) from the failure logs of
 #: GitHub-hosted CI run 50844355261 at ``5af78083``, jobs
@@ -940,10 +959,10 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_single_scalar_mode": MappingProxyType(
             {
                 "linux-64-py311": (
-                    "d8be4c76a49dc4d6b0a8746be7ad43a13146d0d14b6d9b1de1bfc6b08aa30f4b",
+                    "cfd8dfd9ae260a5a8757e7c026ed93656f0a9cb6f11925062af5c28420e2bded",
                 ),
                 "linux-64-py312": (
-                    "c5eb8047fec6b6587095be3ba37e3170ea53404551d1b688246eeb35599f3648",
+                    "8471d06dd5612c0ac1620b815d474f4622d9298dd5e4ff2fd021e70b72f7ddce",
                 ),
                 "osx-64-py311": (
                     "41e99ef050829b35c73976ce80ee9cc2348efad34d57ed9e15874b09d60d5774",
@@ -952,20 +971,20 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
                     "4d8865b4d4bc379cec92198587c3d5b79450b176a75600b6573ccfd4d5a1427f",
                 ),
                 "osx-arm64-py311": (
-                    "06afcfa94f8e57802499a7344910bf8c4e8ca7ef492d121f2bfd8670fbbc5bf9",
+                    "38f7e33b195a616093c42832a5254b688d73b1932b52999c955e241c75703946",
                 ),
                 "osx-arm64-py312": (
-                    "978d02e6bcdfd3dd0085550e0e497a0269f6c201cb0bf13efefb1a05ab34d11c",
+                    "f96f7939a64c29c835856c3d35e1c3126e71561336f2a0bc316017ac791ec3e3",
                 ),
             }
         ),
         "mmode_point_stokes_i": MappingProxyType(
             {
                 "linux-64-py311": (
-                    "51e177ee8d6e5f967f599b2a18ba62661da24d0f9e745513e4c66785266f066e",
+                    "df8515e39bda513c55c1f10da2d4a14f777e480c7aa060950ebb8fdbf52f6b40",
                 ),
                 "linux-64-py312": (
-                    "6067783c4b63d5c211c84b3e635e80830cab2238c35c0197a8c6c755b20f10c1",
+                    "d018f7bf4a07133045ea974833a2d72cce6fa26f3f38c39e6aa88c628540867c",
                 ),
                 "osx-64-py311": (
                     "be9ed69bb57b73b24c4ef759a810eaba93564546c409b65fac1a1623609ae44b",
@@ -974,20 +993,20 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
                     "a02d83bea159890e89fc5ac01f3ca03f72ebbe051c0d45ceeef24aa70d56922c",
                 ),
                 "osx-arm64-py311": (
-                    "77378e20f2daf9a7eabf6582c8d85a89c8d9679a5825c71d5f4899bbdfd8c033",
+                    "1d863d599e5535fe32e889d39abe35053c995ffaef4091bcb8c5a58a3859517e",
                 ),
                 "osx-arm64-py312": (
-                    "3b30f3904ed78fed881342389868a5032e2e49786e4e99ebdd4f22816c02f158",
+                    "a9c822a2f368090c39248cead72eecd0b3ad5e01147803c06821fa8ee6bb1372",
                 ),
             }
         ),
         "mmode_point_full_stokes": MappingProxyType(
             {
                 "linux-64-py311": (
-                    "fcec753b2e026fc677ed3c60ca3bf111372d4319daf71db051c664cb888387da",
+                    "60fa0ab29672718144d908c7823853d78c13def994d3392f29db64830515591b",
                 ),
                 "linux-64-py312": (
-                    "86aaa3a2f882a1151d4596f684a7ecbb583c838a8fbe530e2f84f5141d2762ed",
+                    "b1ed268cc305a4b17b7d358a195a9b28f5ef05f238af2f5a12754aa049d6857c",
                 ),
                 "osx-64-py311": (
                     "b2ff21861b491bddbc02542037d1d3f5bc4171659f33b33f14ff38a14540ab5f",
@@ -996,20 +1015,20 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
                     "7ccec9890b5ee69dc949f1fa13bba59798c2deaba920e8092dd6c805003ba3a0",
                 ),
                 "osx-arm64-py311": (
-                    "519ecfadf4bb71bff03dd4cb8a2c783d33f1d262cc81fcdb0ec1c6e42b4cd14d",
+                    "b2641047a99d92cd5ee19facc364b9c2c95a27edde594829978f1c2af9c51e00",
                 ),
                 "osx-arm64-py312": (
-                    "4c191d172400c4ba4f2ff34e00fb9bbc101c42457001ceec022bb5691d465551",
+                    "32391cf75f71c75cf8620ac77a14668a2862644c469388b2fc97692564cfd04c",
                 ),
             }
         ),
         "mmode_circular_receptor": MappingProxyType(
             {
                 "linux-64-py311": (
-                    "d57b19ba7ba4c906eeaef5a8ba5640f85db6e302fd363b7710df96e54fd5af01",
+                    "bbc8f5770dd550a0273091d05d4affb3cf7339d3db84a4bf603b2ff8f96d52e1",
                 ),
                 "linux-64-py312": (
-                    "4668610aa3fc20a19bc90f938c04633982bcb61c62c92bfc0f39d7f1af5bcc63",
+                    "25470ad67c7513e02a5c28f0353cb34e0bc79bf86dfdf3e16f959f27a17b9bab",
                 ),
                 "osx-64-py311": (
                     "2e5531483f006da29a419ea8b6206ae10388c967476763aa9bbab8b797d22de4",
@@ -1018,10 +1037,10 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
                     "e2efa92a66899c14f9d716aca76f93e30d02edbe0a83974e55c3d1e0d383b2b2",
                 ),
                 "osx-arm64-py311": (
-                    "dc5441222b533cffec0fa92f7494bd4082dc8ef6ab1d377aa51e4d10ae3a225d",
+                    "b65b975ded437a98202e74e53eac2d3b58ee9bf6f43090c1915499b837a33d18",
                 ),
                 "osx-arm64-py312": (
-                    "206299307df24045b71d2c7d9fae94558a48c70a98aa42f9a338c8688ff8e0c9",
+                    "bea369cdc5f421f13649910d2443ae9bc6bd737f32415e2bba14119d7ffa0f84",
                 ),
             }
         ),

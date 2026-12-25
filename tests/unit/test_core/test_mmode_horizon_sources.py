@@ -170,19 +170,65 @@ def test_a_source_that_crosses_the_horizon_passes_under_a_full_efield_beam(
     assert 0.1 < gate.deficit_max_jy / gate.reference_max_jy < 0.2
 
 
-def test_a_source_that_grazes_the_horizon_is_refused_by_the_gate(
+def _solve_with_tolerance(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    declinations: tuple[float, ...],
+    tolerance: float | str,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """:func:`_solve` with ``execution.mmode.deficit_tolerance`` set."""
+    root.mkdir(parents=True, exist_ok=True)
+    mapping = _mapping(root, monkeypatch, declinations, **kwargs)
+    mapping["execution"]["mmode"]["deficit_tolerance"] = tolerance
+    simulator = Simulator.from_mapping(mapping, base_dir=root)
+    _ = simulator.setup()
+    request = simulator.build_solve_request()
+    with monkeypatch.context() as patch:
+        _sources_only_certificate(patch)
+        return solver._mmode_pipeline(request)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_source_that_grazes_the_horizon_is_refused_by_a_tolerance_below_its_bound(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Dec -59 sets 0.3 degrees below the horizon for part of an exposure or two.
 
     The certificate passes it; the harmonic sum along a track that runs beside
-    the step converges too slowly for tier 2.
+    the step leaves almost half the largest visibility unresolved at
+    ``lmax = 16``, and the measured bound says so.
     """
-    _request, solved = _solve(tmp_path, monkeypatch, (-59.0,))
+    solved = _solve_with_tolerance(tmp_path, monkeypatch, (-59.0,), 0.4)
     assert solved["certificate"].passed
     gate = solved["gate"]
-    assert gate.convergence_factor < solver.CONVERGENCE_FACTOR_FLOOR
+    assert 0.4 < gate.accuracy_bound_jy / gate.reference_max_jy < 0.6
+    assert gate.tier_2_pass is False
     assert gate.pass_ is False
+
+
+def test_the_more_accurate_of_two_runs_is_never_the_one_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Row 87 finding D, reproduced on ``90423956``: one crossing source at
+    Dec +45, ``recorded_only``; gate ``v5`` passed ``lmax`` 16 (0.231 of the
+    largest visibility) and refused ``lmax`` 24 (0.174) because its deficit had
+    not halved since ``lmax / 4``.  Under one tolerance between the two, ``v6``
+    passes the more accurate run and refuses the other."""
+    outcomes = {}
+    for lmax, samples in ((16, 49), (24, 65)):
+        gate = _solve_with_tolerance(
+            tmp_path / f"l{lmax}",
+            monkeypatch,
+            (45.0,),
+            0.2,
+            lmax=lmax,
+            samples=samples,
+        )["gate"]
+        outcomes[lmax] = (gate.accuracy_bound_jy / gate.reference_max_jy, gate.pass_)
+    (coarse, coarse_pass), (fine, fine_pass) = outcomes[16], outcomes[24]
+    assert fine < 0.2 < coarse
+    assert fine_pass is True
+    assert coarse_pass is False
 
 
 # --- the split of the sky -----------------------------------------------------------
@@ -449,12 +495,12 @@ def test_a_public_run_publishes_its_gate_and_honours_its_tolerance(
     gate = result.solver.direct_gate
     assert gate.pass_
     assert gate.deficit_tolerance == 0.2
-    assert 0.0 < gate.deficit_max_jy <= 0.2 * gate.reference_max_jy
+    assert 0.0 < gate.accuracy_bound_jy <= 0.2 * gate.reference_max_jy
     path = tmp_path / "result.h5"
     simulator.save(path, format=ResultFormat.HDF5)
     assert load_result_hdf5(path).solver.direct_gate == gate
 
-    fraction = gate.deficit_max_jy / gate.reference_max_jy
+    fraction = gate.accuracy_bound_jy / gate.reference_max_jy
     mapping["execution"]["mmode"]["deficit_tolerance"] = 0.99 * fraction
     strict = Simulator.from_mapping(mapping, base_dir=tmp_path)
     _sources_only_certificate(monkeypatch)

@@ -170,7 +170,13 @@ def test_the_unpolarized_specialization_requires_its_stokes_argument() -> None:
 
 
 def test_exactly_one_kernel_is_compiled_in_the_package() -> None:
-    """One compiled kernel, and ``vmap`` nowhere."""
+    """One compiled direct-sum kernel, the m-mode dense stages, and ``vmap`` nowhere.
+
+    Since queue row M1 the m-mode solver compiles its two dense stages (the
+    per-``m`` block contraction and the exposure synthesis) through
+    ``backend.compile`` as well; the direct-sum solvers still compile exactly
+    the one contraction kernel.  No other module may call it.
+    """
     source_root = Path(__file__).resolve().parents[3] / "src" / "radiosim"
     compile_sites: list[str] = []
     vmap_sites: list[str] = []
@@ -184,7 +190,10 @@ def test_exactly_one_kernel_is_compiled_in_the_package() -> None:
         if ".vmap(" in text:
             vmap_sites.append(relative)
 
-    assert compile_sites == ["src/radiosim/core/contraction.py"]
+    assert sorted(compile_sites) == [
+        "src/radiosim/core/contraction.py",
+        "src/radiosim/core/mmode/solver.py",
+    ]
     assert vmap_sites == []
 
 

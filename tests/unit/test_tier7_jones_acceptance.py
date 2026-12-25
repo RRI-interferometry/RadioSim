@@ -1145,8 +1145,10 @@ def test_the_compiled_kernel_is_untouched_by_the_hadamard_path() -> None:
     58b) is the exception: a channel average that differs between the products
     of two feeds is not one number per baseline and source, so it cannot travel
     in ``envelope``.  It defaults to ``None``, which leaves the arithmetic of
-    every other run alone.  There is still one ``backend.compile`` call site in
-    ``src/`` and no ``vmap``.
+    every other run alone.  The direct-sum solvers still have one
+    ``backend.compile`` call site in ``src/``; the only other one is the m-mode
+    solver's dense stages (queue row M1), which no Hadamard term reaches.  There
+    is no ``vmap``.
     """
     import inspect as _inspect
 
@@ -1157,7 +1159,7 @@ def test_the_compiled_kernel_is_untouched_by_the_hadamard_path() -> None:
         for path in _python_sources()
         if "backend.compile(" in path.read_text(encoding="utf-8")
     ]
-    assert compile_sites == ["core/contraction.py"]
+    assert sorted(compile_sites) == ["core/contraction.py", "core/mmode/solver.py"]
 
     signature = _inspect.signature(baseline_contraction)
     assert list(signature.parameters) == [
