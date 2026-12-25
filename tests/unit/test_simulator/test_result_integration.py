@@ -237,9 +237,17 @@ def test_memory_estimate_uses_exact_canonical_time_count(tmp_path, monkeypatch):
     assert captured["kernel_n_sources"] == captured["n_sources"]
 
 
-def test_memory_estimate_uses_power_of_two_kernel_count_only_for_compilation(
+@pytest.mark.parametrize(
+    ("elementwise", "kernel_n_sources", "target_kernel_pairs"),
+    [(False, 128, 131_072), (True, 80, 65_536)],
+    ids=["powers-of-two", "quarter-octaves"],
+)
+def test_memory_estimate_uses_the_backends_production_schedule(
     tmp_path,
     monkeypatch,
+    elementwise,
+    kernel_n_sources,
+    target_kernel_pairs,
 ):
     simulator = Simulator.from_mapping(_mapping(tmp_path), base_dir=tmp_path)
     simulator.setup()
@@ -251,12 +259,17 @@ def test_memory_estimate_uses_power_of_two_kernel_count_only_for_compilation(
 
     monkeypatch.setattr(simulator._simulator, "get_memory_estimate", estimate)
     monkeypatch.setattr(simulator, "_solved_sky_element_count", lambda: 65)
-    simulator._backend = SimpleNamespace(supports_compilation=True, precision=None)
+    simulator._backend = SimpleNamespace(
+        supports_compilation=True,
+        elementwise_2x2_contraction=elementwise,
+        precision=None,
+    )
 
     simulator.get_memory_estimate()
 
     assert captured["n_sources"] == 65
-    assert captured["kernel_n_sources"] == 128
+    assert captured["kernel_n_sources"] == kernel_n_sources
+    assert captured["target_kernel_pairs"] == target_kernel_pairs
 
 
 @pytest.mark.parametrize("preset_name", ["mixed", "extended"])
@@ -287,6 +300,7 @@ def test_memory_estimate_hands_the_run_precision_to_the_strategy_unscaled(
     monkeypatch.setattr(simulator._simulator, "get_memory_estimate", estimate)
     simulator._backend = SimpleNamespace(
         supports_compilation=False,
+        elementwise_2x2_contraction=False,
         precision=precision,
     )
 

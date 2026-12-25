@@ -412,7 +412,11 @@ def test_memory_estimation_uses_canonical_selected_inventory_counts(tmp_path):
     simulator._source_arrays = {"ra_rad": np.zeros(4)}
     simulator._frequencies_hz = np.zeros(5)
     simulator._simulator = FakeSimulatorStrategy()
-    simulator._backend = SimpleNamespace(precision=None)
+    simulator._backend = SimpleNamespace(
+        supports_compilation=False,
+        elementwise_2x2_contraction=False,
+        precision=None,
+    )
 
     estimate = simulator.get_memory_estimate()
 
@@ -421,6 +425,7 @@ def test_memory_estimation_uses_canonical_selected_inventory_counts(tmp_path):
         "n_baselines": 3,
         "n_sources": 4,
         "kernel_n_sources": 4,
+        "target_kernel_pairs": 131_072,
         "n_frequencies": 5,
         "n_times": 1,
         "precision": None,
