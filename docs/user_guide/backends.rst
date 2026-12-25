@@ -1952,8 +1952,9 @@ On one thread it was slower in every 7-antenna case (1.16 to 1.49 times), and
 one channel of one time step was slower in every case and paid 0.6 to 1.7 s of
 compilation on its first call. At 37 antennas it was faster in every case
 timed, also on one thread: polarized, 4.88 to 5.16 s on four CPUs and 8.05 s on
-one against NumPy's 21.4 s; polarized with the ``jones:`` block, 19.2 s and
-31.7 s against 49.3 to 50.6 s.
+one against NumPy's 21.4 s; polarized with the ``jones:`` block, 19.2 to
+23.1 s on four CPUs (four runs, the node busier in the slowest) and 31.7 and
+32.0 s on one against NumPy's 49.3 and 50.6 s.
 
 On the 7-antenna, 100-source problem JAX-CPU takes about 1.7 times the NumPy
 time. Its kernel is now a small part of
