@@ -121,8 +121,9 @@ Added
 Changed
 ^^^^^^^
 
-- **JAX on a CPU is 1.4 to 6.8 times faster, and faster than NumPy from 7
-  antennas and 1000 sources upward** (backends guide, "JAX on a CPU"). XLA's
+- **JAX on a CPU is 1.4 to 6.8 times faster on the ten problems of the
+  guide's table, and faster than NumPy on nine of them, with four CPU threads
+  against NumPy's one** (backends guide, "JAX on a CPU"). XLA's
   CPU runtime executed the contraction's batched ``2x2`` ``jnp.matmul`` as one
   tiny matrix product per batch element: 15.3 s of a 21.2 s solve with 37
   antennas and 1000 sources. On a CPU device the JAX backend now reports the new
@@ -136,7 +137,14 @@ Changed
   with four CPUs: 19.1 to 4.6 s (NumPy 14.3 s) for 37 antennas and 1000
   sources, 14.4 to 2.3 s (NumPy 8.4 s) for HEALPix ``nside: 16``, 0.27 to
   0.19 s (NumPy 0.12 s) for 7 antennas and 100 sources, where JAX-CPU stays
-  slower. JAX-CPU cubes were byte-identical before and after on six of ten
+  slower. The ``pixi run bench`` workloads (two antennas, and the rows for the
+  newer terms) took 0.59 to 1.07 of their earlier JAX-CPU time and are still
+  slower than NumPy, the 128-tile MWA one excepted. At 7 antennas and 1000
+  sources the margin is thin and depends on the run: JAX-CPU was slower on one
+  CPU thread (1.2 to 1.5 times the NumPy time), for one channel and one time
+  step, and in an independent run with a ``jones:`` block on another sky
+  (1.21 times); in ours with a ``jones:`` block it took 0.87 to 0.91 of it.
+  From 37 antennas it was faster in every case timed, on one thread too. JAX-CPU cubes were byte-identical before and after on six of ten
   problems and changed in the last bits on four (at most 6.3e-16 of the
   largest visibility); 39 ``double`` documents stay within 6.6e-16 of NumPy,
   inside the ``rtol = 1e-12`` tolerance. The elementwise products alone are

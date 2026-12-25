@@ -532,8 +532,9 @@ Two consequences of compiling this kernel, both measurable with
   the executables.
 - **Working set.** The solver splits the channels into blocks and each block
   into baseline chunks. One kernel call covers at most 131072
-  baseline-channel-source triples on JAX and Dask and 4096 on NumPy (one whole
-  baseline when that alone is more). NumPy allocates its temporaries on every
+  baseline-channel-source triples on Dask and on JAX off a CPU, 65536 for JAX on a
+  CPU (see `JAX on a CPU`_) and 4096 on NumPy (one whole baseline when that
+  alone is more). NumPy allocates its temporaries on every
   call, and larger ones cost more time than the batching saves. The 4096 was
   swept on three problems on a Ryzen 9 5900X and one on an M1 Max, which prefer
   different values; 131072 was swept on eight on each machine (see
@@ -627,10 +628,13 @@ the backend design, the parity tests and those runs establish is:
   row P2, mainly because XLA's CPU runtime ran the contraction's batched
   ``2x2`` matrix product one tiny product at a time. With the products written
   out elementwise, finer padding of the source axis and smaller calls, JAX-CPU
-  is now faster than NumPy from 7 antennas and 1000 sources upward (3.1 times
-  at 37 antennas and 1000 sources on a Ryzen 9 5900X with four CPUs) and still
-  slower on the smallest problem measured (7 antennas, 100 sources: 1.7 times
-  the NumPy time), where the solver prepares every time step, and evaluates
+  with four CPU threads, against NumPy on one, is now faster in repeated solves
+  on nine of the ten table problems (3.1 times at 37 antennas and 1000 sources
+  on a Ryzen 9 5900X) and on every problem timed from 37 antennas, also on one
+  thread. It is still slower on the smallest problem (7 antennas, 100 sources:
+  1.7 times the NumPy time), at 7 antennas and 1000 sources on one thread or,
+  in one run on another sky, with a ``jones:`` block, and for one channel and
+  one time step, where the solver prepares every time step, and evaluates
   each channel's Jones chain, from host-side Python, one JAX dispatch per array
   operation; the first call in a process also compiles. See `JAX on a CPU`_.
   Reusing repeated host-side work had already made small JAX-CPU problems 1.5
@@ -1670,8 +1674,11 @@ JAX on a CPU
 Until row P2 a repeated JAX-CPU solve was slower than a NumPy one on every
 problem timed. That had one main cause, a batched ``2x2`` matrix product that
 XLA's CPU runtime executes badly, and two smaller ones, which are fixed now. On
-the problems of the first GPU run JAX-CPU is now faster than NumPy from 7
-antennas and 1000 sources upward, and it is still slower on the smallest one.
+the problems of the first GPU run (unpolarized skies without a ``jones:``
+block, one polarized one), with four CPU threads against NumPy's one, JAX-CPU
+is now faster than NumPy on nine of ten, and still slower on the smallest one.
+How far that carries over depends on the problem: see *Where JAX-CPU is still
+slower* below.
 
 *Conditions.* AMD Ryzen 9 5900X (``compute04``), governor ``powersave``, JAX
 0.10.2 and NumPy 2.3.2 from the locked default environment, 2026-12-24. Each
@@ -1889,8 +1896,67 @@ for 37 antennas and 1000 sources, 1.45 against 1.08 s with 100 sources (one run
 each, two CPUs, a block after each stage). The phase alone inside the kernel was slower
 too, and both changed the output bits. Both were reverted.
 
-*Where JAX-CPU is still slower, and why.* On the 7-antenna, 100-source problem
-JAX-CPU takes about 1.7 times the NumPy time. Its kernel is now a small part of
+*Where JAX-CPU is still slower, and why.* The table above is for unpolarized
+skies without a ``jones:`` block (one polarized), and JAX-CPU had four CPU
+threads against NumPy's one. Repeated solves of the 7-antenna, 1000-source
+problem with other content, and on one thread, after the change (2026-12-25,
+same node, allocation and medians, tree at ``064d7c9b``; the
+``jones:`` block holds ``G``, ``B``, ``D``, ``X``, ``Rc``, ``Kd``, ``M`` and
+``Q``, without ``B`` on one channel, where it would be the identity; the
+polarized sky is that of the polarized table problem):
+
+.. list-table::
+   :header-rows: 1
+
+   * - 7 antennas, 1000 sources
+     - NumPy, one CPU
+     - JAX-CPU, four CPUs (two runs)
+     - JAX-CPU, one CPU
+     - JAX first call, four CPUs
+   * - unpolarized
+     - 0.709
+     - 0.467, 0.436
+     - 1.02
+     - 1.30
+   * - polarized
+     - 1.03
+     - 0.628, 0.636
+     - 1.19
+     - 1.74
+   * - unpolarized, ``jones:``
+     - 1.87
+     - 1.70, 1.71
+     - 2.46
+     - 2.93
+   * - polarized, ``jones:``
+     - 2.22
+     - 1.93, 2.05
+     - 2.76
+     - 3.51
+   * - one channel, one time
+     - 0.0113 (first call 0.020)
+     - 0.0166, 0.0154
+     - 0.0166
+     - 0.643
+   * - one channel, one time, polarized, ``jones:``
+     - 0.0275 (first call 0.036)
+     - 0.0364, 0.0346
+     - 0.0411
+     - 1.73
+
+So at 7 antennas and 1000 sources JAX-CPU was faster only with four threads,
+by a margin that shrinks with a ``jones:`` block (0.87 to 0.92 of the NumPy
+time here; an independent run on another 7-antenna sky with the same terms
+measured 1.21 times the NumPy time with four threads and 1.9 times with one).
+On one thread it was slower in every 7-antenna case (1.16 to 1.49 times), and
+one channel of one time step was slower in every case and paid 0.6 to 1.7 s of
+compilation on its first call. At 37 antennas it was faster in every case
+timed, also on one thread: polarized, 4.88 to 5.16 s on four CPUs and 8.05 s on
+one against NumPy's 21.4 s; polarized with the ``jones:`` block, 19.2 s and
+31.7 s against 49.3 to 50.6 s.
+
+On the 7-antenna, 100-source problem JAX-CPU takes about 1.7 times the NumPy
+time. Its kernel is now a small part of
 the solve; the rest is host-side preparation run through JAX one operation at a
 time. In a profile with a block after each stage, the per-channel Stokes and
 coherency evaluation took 0.062 s of a 0.30 s JAX solve, against about 0.004 s

@@ -227,7 +227,8 @@ other selectable values (``jax`` also needs ``execution.jax.device``, and
 ``dask`` ``execution.dask.chunks``); ``numba`` is removed. ``auto`` deterministically
 resolves to NumPy without importing or probing JAX. Selecting a backend proves
 nothing about speed: one GPU has been measured, and it was faster than NumPy on
-larger problems and slower on small ones. The standard gates use CPU-only JAX;
+larger problems and slower on small ones, and so was JAX on a CPU with four
+threads against NumPy on one. The standard gates use CPU-only JAX;
 the isolated Linux ``gpu`` environment has the CUDA build. See
 :doc:`user_guide/backends` for the measurements.
 

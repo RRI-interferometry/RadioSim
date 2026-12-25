@@ -517,8 +517,9 @@ class JAXBackend(ArrayBackend):
         contraction at 15.3 s of a 21.2 s solve (37 antennas, 1000 sources) and
         the same products written out elementwise at 1.74 s, on the same
         operands. The bits are those of the ``dot`` where the Jones matrices and
-        coherencies are diagonal and differ by up to 4.4e-16 of the largest
-        visibility otherwise (44 corpus documents). Read from the resolved
+        coherencies are diagonal and differ otherwise, over 44 corpus documents,
+        by up to 4.4e-16 of the largest visibility at ``double`` and 2.9e-7 at
+        ``single`` (float32 round-off). Read from the resolved
         device, so validation never asks. The GPU keeps :meth:`matmul` at
         ``Precision.HIGHEST``, so its arithmetic is unchanged.
         """
