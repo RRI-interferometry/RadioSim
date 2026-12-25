@@ -148,14 +148,23 @@ Fixed
   beam evaluated its constants and Bessel functions with mpmath inside
   ``mpmath.workdps``, which sets the precision of mpmath's one process-wide
   context. Two workers evaluating a beam at once restored each other's saved
-  precision, and one went on at mpmath's default 15 digits. Measured on x86-64:
-  up to 7.5e-15 of the largest visibility in the affected cells, in the first
-  run of a process with ``execution.solver.workers`` above 1; later runs in the
-  same process were not affected, so the cube changed from run to run. Each
-  evaluation now uses an mpmath context of its own. ``single``, ``mixed`` and
-  ``double`` never reach mpmath (the beam takes SciPy and NumPy at those
-  widths), and one-worker ``extended`` cubes are bit-identical to before; only
-  the runs that carried the error change. The same race applied to two
+  precision, and one went on at mpmath's default 15 digits. Measured on x86-64,
+  with ``execution.solver.workers`` above 1, for point, HEALPix and hybrid
+  skies: up to 7.5e-15 of the largest visibility in the affected cells, so the
+  cube changed from run to run. The error came at the first overlap of two
+  evaluations that did harm, which could fall in any run of a process, not
+  only the first (one document run six times in each of 60 fresh processes:
+  in 20 of them the first run was right and a later one wrong). That overlap
+  left mpmath's process-wide precision raised, and the process was not seen
+  wrong again afterwards. Each evaluation now uses an mpmath context of its
+  own, and the evaluations hold one lock, because mpmath's caches of constants
+  (pi, ln 2) are shared by every context and grow without one; that second
+  race was forced in a test but never seen in a run, and the lock changes no
+  value (mpmath is pure Python, so the evaluations took turns under the GIL
+  anyway). ``single``, ``mixed`` and ``double`` never reach mpmath (the beam takes
+  SciPy and NumPy at those widths), and one-worker ``extended`` cubes keep
+  their values bit for bit (their padding bytes, below, change); only the runs
+  that carried the error change value. The same race applied to two
   simulations run at once in threads of one process, and to ``mmode`` with a
   static ``turbulent`` screen and ``execution.solver.workers`` above 1: its
   screen quadrature evaluates the beam in a thread pool whenever an exposure
@@ -176,14 +185,19 @@ Fixed
   ``np.finfo``), and a long-double scalar in the checkpoint identity keeps all
   its bits instead of being rounded to binary64. Measured on linux-64 and
   osx-arm64, Python 3.11 and 3.12: ``single``, ``mixed`` and ``double`` results
-  keep both fingerprints and every checkpoint-identity component, and no
+  keep both fingerprints and every checkpoint-identity component except the
+  package-source digest (``radiosim_source``), and no
   recorded digest moved, because none is of an ``extended`` x86-64 result.
   ``extended`` x86-64 fingerprints change once and are then equal in every
   process (they differed between processes before). Nothing changes where
   ``np.longdouble`` has no padding (macOS on arm64, Windows, Linux on aarch64).
   An ``extended`` checkpoint written on x86-64 before this change will most
   likely be refused at resume; every checkpoint written by an earlier build is
-  refused anyway, since the identity binds the package's source bytes.
+  refused anyway, since the identity binds the package's source bytes. Still
+  open: the checkpoint block files of two identical ``extended`` x86-64 runs
+  differ byte for byte, since their payloads are written with the padding as
+  it was; each file is checked only against its own digest, and a resumed
+  result is unaffected, because the restored arrays are canonicalized.
 
 - **Two setups at once could fail on the offset dual-reflector cache.** The
   cache of traced reflector pairs evicts its oldest entry when it holds 16;
