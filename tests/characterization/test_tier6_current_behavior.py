@@ -356,9 +356,10 @@ _IERS_UNMEASURED_ENVIRONMENTS: frozenset[str] = frozenset()
 # in ``_POLARIZED_TRANSPORT_DIGESTS``.  Against the same run with each source sum
 # exactly rounded (``math.fsum``, py311), the largest error of the production
 # ``config.yaml`` cube fell from 9.8e-16 to 1.4e-16 of its peak; the HEALPix
-# cubes stayed within 1.9e-16 before and after.  The linux-64 and osx-64 values
-# of these nine digests were measured under the running sum: they fail there
-# until re-measured.
+# cubes stayed within 1.9e-16 before and after.  The linux-64 values of these
+# nine digests were re-measured on ``compute04`` at checkpoint 2 (2026-12-16;
+# see the checkpoint 2 note above).  The osx-64 values were re-measured on
+# 2026-12-21 (queue row 10; see the osx-64 measurement note below).
 #
 # osx-64 measurement of 2026-12-21 (queue row 10).  No Intel Mac is available
 # here, so every osx-64 cell was harvested from GitHub-hosted CI run
@@ -1723,7 +1724,7 @@ def test_get_backend_auto_is_deterministic_numpy() -> None:
 def test_no_numba_kernel_decorator_exists_in_the_package() -> None:
     """No Numba kernel decorator or ``numba`` backend module exists.
 
-    The decorator sweep asserts zero matches: the one compiled kernel is
+    The decorator sweep asserts zero matches: the compiled kernels are
     compiled by **JAX**, through ``ArrayBackend.compile`` at a call site, not by
     a Numba decorator.
     """
@@ -2246,9 +2247,11 @@ def test_recommend_executor_is_registry_driven() -> None:
 # offline IERS table), every ``scientific_sha256`` here changed even where the
 # cube did not.  Only the two osx-arm64 cells were re-measured, each reproduced
 # in two fresh processes; the ``linux-64`` and ``osx-64`` observations cannot be
-# recomputed without their runners and were dropped, so those cells fail closed
-# until measured.  The raw-cube tables keep their py311 cells, whose cubes the
-# pinned table left bit-identical on osx-arm64.
+# recomputed without their runners and were dropped.  The linux-64 cells were
+# later measured on ``compute04`` (see the linux-64 notes near the top), and
+# the osx-64 cells on a hosted Intel runner (queue row 10; see the osx-64
+# measurement note near the top).  The raw-cube tables keep their py311 cells,
+# whose cubes the pinned table left bit-identical on osx-arm64.
 #
 # Both shipped configurations draw their sky with ``distribution: random``
 # (``config.yaml`` seed 42, ``receptor_circular_example.yaml`` seed 7).  When
@@ -2261,12 +2264,9 @@ def test_recommend_executor_is_registry_driven() -> None:
 # re-measured in two fresh processes per Python environment, under the locked
 # environments as they stand.  The ``linux-64-py311`` and ``osx-64-py311``
 # cells of ``_SHIPPED_CONFIG_PRE_TAPER_CUBE_DIGESTS`` were CI-harvested and
-# cannot be recomputed here, so they were dropped and fail closed: to restore
-# one, run ``test_shipped_default_config_pre_exact_taper_ablation`` and
-# ``test_shipped_circular_receptor_config_pre_exact_taper_ablation`` on that
-# platform, read the measured ``raw cube sha256`` from the failure message,
-# confirm it is byte-stable across two runs, and record it as a new
-# observation (the earlier values are void and must not be restored).
+# cannot be recomputed here, so they were dropped.  The linux-64 cells now
+# held were measured on ``compute04`` under the CPU pin, and the osx-64 cells
+# on a hosted Intel runner (queue row 10; see the notes near the top).
 #
 # When that draw was solved from the band edge nearer a pole instead of through
 # ``arcsin``, its declinations moved by rounding only.  The eight ``osx-arm64``
@@ -2290,8 +2290,9 @@ def test_recommend_executor_is_registry_driven() -> None:
 # forming sin(theta) as cos(alt) instead of sin(fl(pi/2) - alt); over the 23
 # captured cubes they moved by at most 2.1e-14, 5.2e-15 of their peak.  The
 # linux-64 cells were re-measured on ``compute04`` at the merge (see the note
-# on the linux-64 re-measurement near the top); the osx-64 cells were not, and
-# fail closed until measured there.
+# on the linux-64 re-measurement near the top); the osx-64 cells were
+# re-measured on 2026-12-21 (queue row 10; see the osx-64 measurement note
+# near the top).
 #
 # The two changes above were made on separate branches, so the eight
 # ``scientific_sha256`` cells were re-measured once more where they met (two
@@ -2384,8 +2385,9 @@ _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = 
 # forming sin(theta) as cos(alt) instead of sin(fl(pi/2) - alt); over the 23
 # captured cubes they moved by at most 2.1e-14, 5.2e-15 of their peak.  The
 # linux-64 cells were re-measured on ``compute04`` at the merge (see the note
-# on the linux-64 re-measurement near the top); the osx-64 cells were not, and
-# fail closed until measured there.
+# on the linux-64 re-measurement near the top); the osx-64 cells were
+# re-measured on 2026-12-21 (queue row 10; see the osx-64 measurement note
+# near the top).
 _SHIPPED_CONFIG_PRE_TAPER_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "linux-64-py311": (
@@ -2446,7 +2448,9 @@ def _raw_cube_digest(cube: Any) -> str:
 # other platform cells must be measured independently and fail closed until
 # then.  Do not copy them from any other table.  The linux-64 cells were
 # measured on 2026-12-11 (see the comment below
-# ``_IERS_UNMEASURED_ENVIRONMENTS``).  Both scientific cells and the
+# ``_IERS_UNMEASURED_ENVIRONMENTS``), and the osx-64 cells on 2026-12-21
+# (queue row 10; see the osx-64 measurement note near the top).  Both
+# scientific cells and the
 # py312 cube cells were re-measured (two fresh processes each) when the rime
 # solver began running under, and recording, the pinned offline IERS table.
 # All four cells of each configuration were re-measured again (two fresh
@@ -2457,8 +2461,9 @@ def _raw_cube_digest(cube: Any) -> str:
 # forming sin(theta) as cos(alt) instead of sin(fl(pi/2) - alt); over the 23
 # captured cubes they moved by at most 2.1e-14, 5.2e-15 of their peak.  The
 # linux-64 cells were re-measured on ``compute04`` at the merge (see the note
-# on the linux-64 re-measurement near the top); the osx-64 cells were not, and
-# fail closed until measured there.
+# on the linux-64 re-measurement near the top); the osx-64 cells were
+# re-measured on 2026-12-21 (queue row 10; see the osx-64 measurement note
+# near the top).
 #: Queue row M1 (2026-12-24) moved these scientific digests through the
 #: ``execution_path`` label alone: both shipped skies carry no Q, U or V, so the
 #: point solver runs its Stokes-I kernel and the label now says ``"scalar"``.
@@ -2513,8 +2518,9 @@ _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
 # forming sin(theta) as cos(alt) instead of sin(fl(pi/2) - alt); over the 23
 # captured cubes they moved by at most 2.1e-14, 5.2e-15 of their peak.  The
 # linux-64 cells were re-measured on ``compute04`` at the merge (see the note
-# on the linux-64 re-measurement near the top); the osx-64 cells were not, and
-# fail closed until measured there.
+# on the linux-64 re-measurement near the top); the osx-64 cells were
+# re-measured on 2026-12-21 (queue row 10; see the osx-64 measurement note
+# near the top).
 _SHIPPED_CONFIG_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "linux-64-py311": (
@@ -2885,18 +2891,20 @@ _WORKLOAD_SHAPES: dict[str, tuple[int, ...]] = {
 # The ``osx-arm64-py312`` cells were re-measured (two fresh processes) when the
 # rime solvers began running under the pinned offline IERS table, and the
 # ``linux-64-py312`` / ``osx-64-py312`` cells were dropped: they depended on
-# astropy 8.0.1's ambient ``IERS_Auto`` table (see the module docstring).
+# astropy 8.0.1's ambient ``IERS_Auto`` table (see the module docstring).  Those
+# py312 cells were later measured: linux-64 on ``compute04`` and osx-64 on a
+# hosted Intel runner (queue row 10).
 # The HEALPix cells were re-measured (two fresh processes each, osx-arm64 py311
 # and py312) when ``PrecisionConfig.double()`` began storing HEALPix maps in
 # float64 (owner decision D08); the cube changed by at most 3e-8 of its peak.
-# Their osx-64 cells still hold the values measured before that change and
-# will fail there until re-measured; the linux-64 cells were re-measured on
-# 2026-12-11 (see the comment below ``_IERS_UNMEASURED_ENVIRONMENTS``).
+# Their osx-64 cells were re-measured on 2026-12-21 (queue row 10; see the
+# osx-64 measurement note near the top); the linux-64 cells were re-measured
+# on 2026-12-11 (see the comment below ``_IERS_UNMEASURED_ENVIRONMENTS``).
 # The same HEALPix osx-arm64 cells were re-measured again (two fresh processes
 # each, py311 and py312) when every Rayleigh-Jeans factor became correctly
 # rounded (exact rational arithmetic, one rounding): the cubes moved by at most
-# 4.1e-16 relative, in 12 to 24 of 48 cells; their osx-64 cells were not
-# re-measured for this change either.
+# 4.1e-16 relative, in 12 to 24 of 48 cells; their osx-64 cells were
+# re-measured later, on 2026-12-21 (queue row 10).
 # None of these cells moved when the Q/U transport angle became the physical
 # rotation of the catalogue basis (the rotation part of the tangent map; owner
 # decision R2, queue rows 103 and 113): the polarized workloads here run under
@@ -2906,15 +2914,17 @@ _WORKLOAD_SHAPES: dict[str, tuple[int, ...]] = {
 # forming sin(theta) as cos(alt) instead of sin(fl(pi/2) - alt); over the 23
 # captured cubes they moved by at most 2.1e-14, 5.2e-15 of their peak.  The
 # linux-64 cells were re-measured on ``compute04`` at the merge (see the note
-# on the linux-64 re-measurement near the top); the osx-64 cells were not, and
-# fail closed until measured there.
+# on the linux-64 re-measurement near the top); the osx-64 cells were
+# re-measured on 2026-12-21 (queue row 10; see the osx-64 measurement note
+# near the top).
 # When the shared test site took the registry height of HERA, 1051.69 m instead
 # of 1073 m, every ``osx-arm64`` cell of the workload tables below was
 # re-measured in two fresh processes per Python environment (46 cells; the
 # cubes moved by 1.2e-10 to 2.0e-10 of their peak, and the parent revision
-# reproduced every earlier value in the same session).  The ``linux-64`` and
-# ``osx-64`` cells still hold the 1073 m values and fail on those platforms
-# until re-measured there.
+# reproduced every earlier value in the same session).  The ``linux-64``
+# cells were re-measured on ``compute04`` at checkpoint 2 (2026-12-16), and
+# the ``osx-64`` cells on 2026-12-21 (queue row 10; see the notes near the
+# top).
 _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
@@ -3102,14 +3112,17 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
 # The ``osx-arm64-py312`` cells were re-measured (two fresh processes) when the
 # rime solvers began running under the pinned offline IERS table, and the
 # ``linux-64-py312`` / ``osx-64-py312`` cells were dropped: they depended on
-# astropy 8.0.1's ambient ``IERS_Auto`` table (see the module docstring).
+# astropy 8.0.1's ambient ``IERS_Auto`` table (see the module docstring).  Those
+# py312 cells were later measured: linux-64 on ``compute04`` and osx-64 on a
+# hosted Intel runner (queue row 10).
 # Row 62 (2026-12-11): the osx-arm64 cells that moved here were re-measured
 # (two fresh processes each, py311 and py312) when the analytic beams began
 # forming sin(theta) as cos(alt) instead of sin(fl(pi/2) - alt); over the 23
 # captured cubes they moved by at most 2.1e-14, 5.2e-15 of their peak.  The
 # linux-64 cells were re-measured on ``compute04`` at the merge (see the note
-# on the linux-64 re-measurement near the top); the osx-64 cells were not, and
-# fail closed until measured there.
+# on the linux-64 re-measurement near the top); the osx-64 cells were
+# re-measured on 2026-12-21 (queue row 10; see the osx-64 measurement note
+# near the top).
 _GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
     "linux-64-py311": (
         "7dd8139acf5be28632fd0fd324f8567022a4bb17e19996b0a512c23b718ae9dd",
@@ -3136,7 +3149,8 @@ _GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
 # native Linux at 63133f3. The Gaussian row below uses source-centred geometry;
 # each cell was reproduced in two fresh processes on native ARM macOS, Rosetta
 # x86 macOS, or native Ryzen Linux. Its old model is pinned separately above.
-# Corrected-production native Intel macOS measurements remain pending.
+# Corrected-production native Intel macOS cells were measured on 2026-12-21
+# (queue row 10; see the osx-64 measurement note near the top).
 # Every one of these workloads uses a tapered circular beam, so since the exact
 # circular-taper transform these cells pin corrected transport *under* the
 # explicit pre-exact-taper ablation; ``_EXACT_TAPER_PRODUCTION_DIGESTS`` below
@@ -3146,18 +3160,20 @@ _GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
 # The ``osx-arm64-py312`` cells were re-measured (two fresh processes) when the
 # rime solvers began running under the pinned offline IERS table, and the
 # ``linux-64-py312`` / ``osx-64-py312`` cells were dropped: they depended on
-# astropy 8.0.1's ambient ``IERS_Auto`` table (see the module docstring).
+# astropy 8.0.1's ambient ``IERS_Auto`` table (see the module docstring).  Those
+# py312 cells were later measured: linux-64 on ``compute04`` and osx-64 on a
+# hosted Intel runner (queue row 10).
 # The HEALPix cells were re-measured (two fresh processes each, osx-arm64 py311
 # and py312) when ``PrecisionConfig.double()`` began storing HEALPix maps in
 # float64 (owner decision D08); the cube changed by at most 3e-8 of its peak.
-# Their osx-64 cells still hold the values measured before that change and
-# will fail there until re-measured; the linux-64 cells were re-measured on
-# 2026-12-11 (see the comment below ``_IERS_UNMEASURED_ENVIRONMENTS``).
+# Their osx-64 cells were re-measured on 2026-12-21 (queue row 10; see the
+# osx-64 measurement note near the top); the linux-64 cells were re-measured
+# on 2026-12-11 (see the comment below ``_IERS_UNMEASURED_ENVIRONMENTS``).
 # The same HEALPix osx-arm64 cells were re-measured again (two fresh processes
 # each, py311 and py312) when every Rayleigh-Jeans factor became correctly
 # rounded (exact rational arithmetic, one rounding): the cubes moved by at most
-# 4.1e-16 relative, in 12 to 24 of 48 cells; their osx-64 cells were not
-# re-measured for this change either.
+# 4.1e-16 relative, in 12 to 24 of 48 cells; their osx-64 cells were
+# re-measured later, on 2026-12-21 (queue row 10).
 # None of these cells moved when the Q/U transport angle became the physical
 # rotation of the catalogue basis (the rotation part of the tangent map; owner
 # decision R2, queue rows 103 and 113): their test replaces the exact tangent
@@ -3168,8 +3184,9 @@ _GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
 # forming sin(theta) as cos(alt) instead of sin(fl(pi/2) - alt); over the 23
 # captured cubes they moved by at most 2.1e-14, 5.2e-15 of their peak.  The
 # linux-64 cells were re-measured on ``compute04`` at the merge (see the note
-# on the linux-64 re-measurement near the top); the osx-64 cells were not, and
-# fail closed until measured there.
+# on the linux-64 re-measurement near the top); the osx-64 cells were
+# re-measured on 2026-12-21 (queue row 10; see the osx-64 measurement note
+# near the top).
 _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
@@ -3284,7 +3301,9 @@ _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
 # The ``osx-arm64-py312`` cells were re-measured (two fresh processes) when the
 # rime solvers began running under the pinned offline IERS table, and the
 # ``linux-64-py312`` / ``osx-64-py312`` cells were dropped: they depended on
-# astropy 8.0.1's ambient ``IERS_Auto`` table (see the module docstring).
+# astropy 8.0.1's ambient ``IERS_Auto`` table (see the module docstring).  Those
+# py312 cells were later measured: linux-64 on ``compute04`` and osx-64 on a
+# hosted Intel runner (queue row 10).
 _EFIELD_ZERO_SKY_FRAME_DIGESTS: dict[str, tuple[str, ...]] = {
     "linux-64-py311": (
         "188855c2060e87a65eca1c5deba3831d159513db94eb605a0833a8417403f273",
@@ -3312,7 +3331,9 @@ _EFIELD_ZERO_SKY_FRAME_DIGESTS: dict[str, tuple[str, ...]] = {
 # environments, each cell reproduced in two fresh processes.  Other platform
 # cells must be measured independently and fail closed until then; do not copy
 # them from any other table.  The linux-64 cells were measured on 2026-12-11
-# (see the comment below ``_IERS_UNMEASURED_ENVIRONMENTS``).
+# (see the comment below ``_IERS_UNMEASURED_ENVIRONMENTS``), and the osx-64
+# cells on 2026-12-21 (queue row 10; see the osx-64 measurement note near the
+# top).
 # The ``osx-arm64-py312`` cells were re-measured (two fresh processes) when the
 # rime solvers began running under the pinned offline IERS table.
 # Every cell was re-measured (two fresh processes each) when the tangent
@@ -3323,14 +3344,15 @@ _EFIELD_ZERO_SKY_FRAME_DIGESTS: dict[str, tuple[str, ...]] = {
 # each) when the pole of the sky's North/East pair became the Celestial
 # Intermediate Pole instead of geodetic latitude.  The beam's rotation is about the
 # same pole, so it cancels: the cube moved by 3.2e-16 of its peak.  The linux-64
-# cells were not re-measured and fail closed until they are.
+# cells were re-measured on ``compute04`` at checkpoint 2 (2026-12-16; see the
+# checkpoint 2 note near the top).
 # Row 63 (2026-12-13): the osx-arm64 cells were re-measured (two fresh processes
 # each, py311 and py312) when full-efield files began to be interpolated in the
 # non-turning basis ``J R(az)^T``.  The fixture's grid has 45 by 22.5 degree
 # cells, so interpolating the turning components cost much: against the same
 # workload on a 0.5 by 0.25 degree grid the earlier cube was off by 12.5% of the
-# peak and this one is off by 0.32%.  The linux-64 cells held the earlier cube;
-# they were removed and fail closed until measured there.
+# peak and this one is off by 0.32%.  The linux-64 cells were re-measured on
+# ``compute04`` at checkpoint 2 (see the comment on those cells below).
 _EFIELD_SKY_FRAME_PRODUCTION_DIGESTS: dict[str, tuple[str, ...]] = {
     # Measured on compute04 at checkpoint 2 (both Pythons give one value).
     "linux-64-py311": (
@@ -3499,7 +3521,8 @@ def test_corrected_polarized_transport_pre_exact_taper_fingerprints(
 # each cell reproduced in two fresh processes.  Other platform cells must be
 # measured independently and fail closed until then; do not copy them from any
 # other table.  The linux-64 cells were measured on 2026-12-11 (see the comment
-# below ``_IERS_UNMEASURED_ENVIRONMENTS``).
+# below ``_IERS_UNMEASURED_ENVIRONMENTS``), and the osx-64 cells on 2026-12-21
+# (queue row 10; see the osx-64 measurement note near the top).
 # The ``osx-arm64-py312`` cells were re-measured (two fresh processes) when the
 # rime solvers began running under the pinned offline IERS table.
 # The cells of the polarized and the Gaussian workloads were re-measured (two
@@ -3507,35 +3530,37 @@ def test_corrected_polarized_transport_pre_exact_taper_fingerprints(
 # The HEALPix cells were re-measured (two fresh processes each, osx-arm64 py311
 # and py312) when ``PrecisionConfig.double()`` began storing HEALPix maps in
 # float64 (owner decision D08); the cube changed by at most 3e-8 of its peak.
-# Their osx-64 cells still hold the values measured before that change and
-# will fail there until re-measured; the linux-64 cells were re-measured on
-# 2026-12-11 (see the comment below ``_IERS_UNMEASURED_ENVIRONMENTS``).
+# Their osx-64 cells were re-measured on 2026-12-21 (queue row 10; see the
+# osx-64 measurement note near the top); the linux-64 cells were re-measured
+# on 2026-12-11 (see the comment below ``_IERS_UNMEASURED_ENVIRONMENTS``).
 # The same HEALPix osx-arm64 cells were re-measured again (two fresh processes
 # each, py311 and py312) when every Rayleigh-Jeans factor became correctly
 # rounded (exact rational arithmetic, one rounding): the cubes moved by at most
-# 4.1e-16 relative, in 12 to 24 of 48 cells; their osx-64 cells were not
-# re-measured for this change either.
+# 4.1e-16 relative, in 12 to 24 of 48 cells; their osx-64 cells were
+# re-measured later, on 2026-12-21 (queue row 10).
 # Every polarized cell (and the Gaussian one, whose source is polarized) was
 # re-measured on 2026-12-03 (two fresh processes, osx-arm64 py311 and py312)
 # when the Q/U transport angle became the physical rotation of the catalogue
 # basis (the rotation part of the tangent map) instead of the image of North
 # alone (owner decision R2, queue rows 103 and 113): the cubes moved by 2.7e-10
 # to 4.9e-10 of their peak.  The linux-64 cells were measured on 2026-12-11;
-# the osx-64 cells still need a measurement.
+# the osx-64 cells were measured on 2026-12-21 (queue row 10).
 # Row 62 (2026-12-11): the osx-arm64 cells that moved here were re-measured
 # (two fresh processes each, py311 and py312) when the analytic beams began
 # forming sin(theta) as cos(alt) instead of sin(fl(pi/2) - alt); over the 23
 # captured cubes they moved by at most 2.1e-14, 5.2e-15 of their peak.  The
 # linux-64 cells were re-measured on ``compute04`` at the merge (see the note
-# on the linux-64 re-measurement near the top); the osx-64 cells were not, and
-# fail closed until measured there.
+# on the linux-64 re-measurement near the top); the osx-64 cells were
+# re-measured on 2026-12-21 (queue row 10; see the osx-64 measurement note
+# near the top).
 # Row 56 (2026-12-12): the osx-arm64 cells of the polarized and the Gaussian
 # workloads were re-measured (two fresh processes each, py311 and py312) when
 # the pole of the sky's North/East pair became the Celestial Intermediate Pole
 # instead of geodetic latitude (polar motion, 1.6e-6 rad at this epoch): under
 # ``receptors.frame: celestial`` the cubes moved by 2.2e-7 to 2.5e-7 of their
-# peak.  The unpolarized cells did not move.  The linux-64 cells were not
-# re-measured and fail closed until they are.
+# peak.  The unpolarized cells did not move.  The linux-64 cells were
+# re-measured on ``compute04`` at checkpoint 2 (2026-12-16; see the checkpoint
+# 2 note near the top).
 _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (

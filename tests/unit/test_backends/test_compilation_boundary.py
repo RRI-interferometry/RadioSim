@@ -3,8 +3,8 @@
 Two things are being held here:
 
 1. the boundary itself -- ``ArrayBackend`` exposes ``supports_compilation`` and
-   ``compile`` with safe defaults, and exactly **one** kernel in the package is
-   ever compiled;
+   ``compile`` with safe defaults, and the package compiles the direct-sum
+   contraction plus the m-mode solver's two dense stages;
 2. the kernel's correctness under compilation -- the compiled form agrees with
    its uncompiled reference within tolerance and produces the
    *identical* dtype. A dtype difference is a failure, not a tolerance question.
