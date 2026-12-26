@@ -1,12 +1,19 @@
-"""The one compiled solver kernel: the contraction over a block of cells.
+"""The direct-sum solvers' compiled contraction over a block of cells.
 
-RadioSim compiles exactly **one** kernel, and this module is it: the
+The direct-sum solvers compile one kernel, and this module is it: the
 contraction, batched over baselines and over *cells* (one frequency channel of
 one time step each), that turns the per-antenna Jones matrices, the coherency
 matrices, the geometric phase, and the Gaussian envelope of a block of time
 steps and channels into its ``(B, F, 2, 2)`` block, ``F`` counting the cells.
+The m-mode solver compiles its two dense stages
+(:func:`~radiosim.core.mmode.solver.contract_per_m_block` and
+:func:`~radiosim.core.mmode.solver.synthesize_time_series`) in
+``core/mmode/solver.py``.  ``core/contraction.py`` and
+``core/mmode/solver.py`` are the two ``backend.compile`` call sites in
+``src/``.
 
-Three properties make the private leaf the right and only compilation boundary:
+Three properties make the private leaf the right compilation boundary for the
+direct-sum solvers:
 
 - it is pure -- every input is an array, nothing is read from or written to
   enclosing state;
